@@ -1,82 +1,281 @@
-// A catalog is the list of datasets the viewer shows. It can be written in code or loaded from a JSON file
-// (see examples/catalog.example.json in the repository).
-import type { Indicator, Variant } from './indicators';
-import { registerColormap, type Bin } from './frames';
+// A catalog is the list of datasets the viewer shows. It can be written in code
+// or loaded from a JSON file (see examples/catalog.example.json in the
+// repository). Always create a catalog with parseCatalog: it checks every field
+// and registers the legends the viewer needs.
+import type { Indicator, LayerSource } from "./types";
+import { registerLegend, type LegendBin } from "./legend";
 
-export interface Catalog { title: string; credit: string; indicators: Indicator[] }
-
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const HEX = /^#[0-9a-f]{6}$/i;
-const STEPS = 256; // a legend of a few colour stops is smoothed into this many bins so hover values are not coarse
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Raw = Record<string, any>;
-const fail = (where: string, why: string): never => { throw new Error(`${where}: ${why}`); };
-const text = (v: unknown) => (typeof v === 'string' ? v : '');
-
-/** Colour stops [{value, color}] smoothed into evenly spaced legend bins. */
-export function expandLegend(stops: { value: number; color: string }[]): Bin[] {
-  const rgb = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-  return Array.from({ length: STEPS }, (_, i) => {
-    const f = (i / (STEPS - 1)) * (stops.length - 1), k = Math.min(Math.floor(f), stops.length - 2), t = f - k;
-    const [a, b] = [stops[k], stops[k + 1]], cb = rgb(b.color);
-    const [r, g, bl] = rgb(a.color).map((x, j) => Math.round(x + (cb[j] - x) * t));
-    return { r, g, b: bl, value: a.value + (b.value - a.value) * t };
-  });
+export interface Catalog {
+  title: string;
+  credit: string;
+  indicators: Indicator[];
 }
 
-// Trust boundary: the JSON comes from a URL, so every field the app relies on is checked here.
-function variant(raw: Raw, where: string): Variant {
-  const layer = text(raw.layer), template = text(raw.template), wms = text(raw.wms);
-  if (!layer && !template) fail(where, 'needs "layer" (a WMS layer) or "template" (an image URL containing {date})');
-  if (template && !template.includes('{date}')) fail(where, '"template" must contain {date}');
-  if (raw.format !== undefined && raw.format !== 'geotiff') fail(where, '"format" can only be "geotiff"');
-  if (raw.format === 'geotiff' && !template) fail(where, 'format "geotiff" needs a "template" (URL of the .tif with {date})');
-  for (const u of [wms, template]) if (u && !/^(https?:\/\/|\/(?!\/))/.test(u)) fail(where, 'URLs must start with http://, https:// or / (a path on this site)');
-  const { start, end } = raw;
-  if (!ISO.test(start ?? '') || !ISO.test(end ?? '') || start >= end) fail(where, '"start" and "end" must be YYYY-MM-DD dates, start before end');
+const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 
-  let colormap = text(raw.colormap);
-  if (raw.legend) {
-    const st = raw.legend.stops;
-    if (!Array.isArray(st) || st.length < 2 || !st.every(s => Number.isFinite(s?.value) && HEX.test(s?.color ?? ''))) {
-      fail(where, '"legend.stops" needs at least 2 items like {"value": 0, "color": "#0000ff"}');
-    }
-    colormap = `inline:${where}`;
-    registerColormap(colormap, { units: text(raw.legend.units), bins: expandLegend(st) });
+/** A URL on another site, or a path on this site (but not "//host/path"). */
+const ALLOWED_URL_PATTERN = /^(https?:\/\/|\/(?!\/))/;
+
+/** Default image width and overlay opacity of a dataset. */
+const DEFAULT_IMAGE_WIDTH = 1440;
+const DEFAULT_OPACITY = 0.9;
+
+/**
+ * A legend of a few color stops is smoothed into this many bins, so that the
+ * values read from the map are not too coarse.
+ */
+const LEGEND_BIN_COUNT = 256;
+
+/** A color stop of a legend written in a catalog. */
+interface LegendStop {
+  value: number;
+  color: string;
+}
+
+type JsonObject = Record<string, unknown>;
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The text, or an empty string when the value is not text. */
+function asText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** The number, or undefined when the value is not a number. */
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" ? value : undefined;
+}
+
+function isLegendStop(value: unknown): value is LegendStop {
+  return (
+    isJsonObject(value) &&
+    Number.isFinite(value.value) &&
+    HEX_COLOR_PATTERN.test(asText(value.color))
+  );
+}
+
+/** At least two color stops, so that there is something to blend between. */
+function isListOfLegendStops(value: unknown): value is LegendStop[] {
+  return Array.isArray(value) && value.length >= 2 && value.every(isLegendStop);
+}
+
+/** Stops a catalog error at the field that is wrong, e.g. "indicators[2]: ...". */
+function throwCatalogError(where: string, message: string): never {
+  throw new Error(`${where}: ${message}`);
+}
+
+/** "#rrggbb" as [r, g, b]. */
+function hexToRgb(hexColor: string): number[] {
+  return [1, 3, 5].map((start) =>
+    parseInt(hexColor.slice(start, start + 2), 16)
+  );
+}
+
+/** Smooths color stops into evenly spaced legend bins. */
+export function expandLegendStops(stops: LegendStop[]): LegendBin[] {
+  const bins: LegendBin[] = [];
+
+  for (let index = 0; index < LEGEND_BIN_COUNT; index++) {
+    // Find the two stops around this bin and blend between them.
+    const stopsPosition = (index / (LEGEND_BIN_COUNT - 1)) * (stops.length - 1);
+    const lowerIndex = Math.min(Math.floor(stopsPosition), stops.length - 2);
+    const blend = stopsPosition - lowerIndex;
+
+    const lowerStop = stops[lowerIndex];
+    const upperStop = stops[lowerIndex + 1];
+    const lowerColor = hexToRgb(lowerStop.color);
+    const upperColor = hexToRgb(upperStop.color);
+
+    const [r, g, b] = lowerColor.map((channel, position) =>
+      Math.round(channel + (upperColor[position] - channel) * blend)
+    );
+    bins.push({
+      r,
+      g,
+      b,
+      value: lowerStop.value + (upperStop.value - lowerStop.value) * blend,
+    });
   }
-  if (!colormap) fail(where, 'needs a "legend" ({stops}) or a "colormap" (GIBS colormap name or URL of its XML)');
+  return bins;
+}
+
+/**
+ * Checks the legend of a layer and registers it under a name. Returns the name.
+ * A legend is either written in the catalog ("legend") or named ("colormap").
+ */
+function readLegendName(raw: JsonObject, where: string): string {
+  const legendDefinition = raw.legend;
+
+  if (legendDefinition) {
+    const legend: JsonObject = isJsonObject(legendDefinition)
+      ? legendDefinition
+      : {};
+    const stops: unknown = legend.stops;
+
+    if (!isListOfLegendStops(stops)) {
+      throwCatalogError(
+        where,
+        '"legend.stops" needs at least 2 items like {"value": 0, "color": "#0000ff"}'
+      );
+    }
+
+    const legendName = `inline:${where}`;
+    registerLegend(legendName, {
+      units: asText(legend.units),
+      bins: expandLegendStops(stops),
+    });
+    return legendName;
+  }
+
+  const colormapName = asText(raw.colormap);
+  if (!colormapName) {
+    throwCatalogError(
+      where,
+      'needs a "legend" ({stops}) or a "colormap" (GIBS colormap name or URL of its XML)'
+    );
+  }
+  return colormapName;
+}
+
+/**
+ * Checks one layer of a catalog. The catalog comes from a URL, so this is a
+ * trust boundary: every field the viewer relies on is checked here.
+ */
+function parseLayerSource(raw: JsonObject, where: string): LayerSource {
+  const layer = asText(raw.layer);
+  const template = asText(raw.template);
+  const wms = asText(raw.wms);
+
+  if (!layer && !template) {
+    throwCatalogError(
+      where,
+      'needs "layer" (a WMS layer) or "template" (an image URL containing {date})'
+    );
+  }
+  if (template && !template.includes("{date}")) {
+    throwCatalogError(where, '"template" must contain {date}');
+  }
+  if (raw.format !== undefined && raw.format !== "geotiff") {
+    throwCatalogError(where, '"format" can only be "geotiff"');
+  }
+  if (raw.format === "geotiff" && !template) {
+    throwCatalogError(
+      where,
+      'format "geotiff" needs a "template" (URL of the .tif with {date})'
+    );
+  }
+  for (const url of [wms, template]) {
+    if (url && !ALLOWED_URL_PATTERN.test(url)) {
+      throwCatalogError(
+        where,
+        "URLs must start with http://, https:// or / (a path on this site)"
+      );
+    }
+  }
+
+  const start = asText(raw.start);
+  const end = asText(raw.end);
+  const datesAreValid =
+    ISO_DATE_PATTERN.test(start) && ISO_DATE_PATTERN.test(end) && start < end;
+  if (!datesAreValid) {
+    throwCatalogError(
+      where,
+      '"start" and "end" must be YYYY-MM-DD dates, start before end'
+    );
+  }
 
   return {
-    layer: layer || template, colormap, start, end, wms: wms || undefined, template: template || undefined, geotiff: raw.format === 'geotiff' || undefined,
-    everyDays: typeof raw.everyDays === 'number' ? raw.everyDays : undefined,
-    unit: text(raw.unit) || undefined, scale: typeof raw.scale === 'number' ? raw.scale : undefined,
+    // An image template has no layer name, so the template itself identifies it.
+    layer: layer || template,
+    colormap: readLegendName(raw, where),
+    start,
+    end,
+    wms: wms || undefined,
+    template: template || undefined,
+    geotiff: raw.format === "geotiff" || undefined,
+    everyDays: asNumber(raw.everyDays),
+    unit: asText(raw.unit) || undefined,
+    scale: asNumber(raw.scale),
   };
 }
 
-export function parseCatalog(json: unknown): Catalog {
-  const raw = json as Raw;
-  if (!raw || !text(raw.title) || !Array.isArray(raw.indicators) || !raw.indicators.length) {
-    fail('catalog', 'needs a "title" and a non-empty "indicators" list');
+/** Checks one dataset of a catalog and fills in what is left out. */
+function parseIndicator(
+  raw: unknown,
+  index: number,
+  idsSeen: Set<string>
+): Indicator {
+  const where = `indicators[${index}]`;
+
+  if (!isJsonObject(raw) || !asText(raw.id) || !asText(raw.name)) {
+    throwCatalogError(where, 'needs "id" and "name"');
   }
-  const ids = new Set<string>();
-  const indicators = (raw.indicators as Raw[]).map((r, i): Indicator => {
-    const where = `indicators[${i}]`;
-    if (!text(r?.id) || !text(r.name)) fail(where, 'needs "id" and "name"');
-    if (ids.has(r.id)) fail(where, `duplicate id "${r.id}"`);
-    ids.add(r.id);
-    return {
-      ...variant(r, where), id: r.id, name: r.name,
-      res: typeof r.res === 'number' ? r.res : 1440, alpha: typeof r.alpha === 'number' ? r.alpha : 0.9, north: !!r.north,
-      weekly: r.weekly ? variant(r.weekly, `${where}.weekly`) : undefined,
-      about: text(r.about), howto: text(r.howto), note: text(r.note),
-    };
-  });
-  return { title: raw.title, credit: text(raw.credit), indicators };
+  const id = asText(raw.id);
+  if (idsSeen.has(id)) {
+    throwCatalogError(where, `duplicate id "${id}"`);
+  }
+  idsSeen.add(id);
+
+  const weekly = raw.weekly
+    ? parseLayerSource(
+        isJsonObject(raw.weekly) ? raw.weekly : {},
+        `${where}.weekly`
+      )
+    : undefined;
+
+  return {
+    ...parseLayerSource(raw, where),
+    id,
+    name: asText(raw.name),
+    res: asNumber(raw.res) ?? DEFAULT_IMAGE_WIDTH,
+    alpha: asNumber(raw.alpha) ?? DEFAULT_OPACITY,
+    north: Boolean(raw.north),
+    weekly,
+    about: asText(raw.about),
+    howto: asText(raw.howto),
+    note: asText(raw.note),
+  };
 }
 
+/**
+ * Checks a catalog (the parsed content of a JSON file), fills in defaults and
+ * registers its legends. Throws an error that says which field is wrong.
+ */
+export function parseCatalog(json: unknown): Catalog {
+  const rawIndicators: unknown = isJsonObject(json)
+    ? json.indicators
+    : undefined;
+
+  if (
+    !isJsonObject(json) ||
+    !asText(json.title) ||
+    !Array.isArray(rawIndicators) ||
+    rawIndicators.length === 0
+  ) {
+    throwCatalogError(
+      "catalog",
+      'needs a "title" and a non-empty "indicators" list'
+    );
+  }
+
+  const idsSeen = new Set<string>();
+  return {
+    title: asText(json.title),
+    credit: asText(json.credit),
+    indicators: rawIndicators.map((rawIndicator: unknown, index: number) =>
+      parseIndicator(rawIndicator, index, idsSeen)
+    ),
+  };
+}
+
+/** Downloads a catalog JSON file and checks it. */
 export async function loadCatalog(url: string): Promise<Catalog> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  return parseCatalog(await r.json());
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`${url}: ${response.status}`);
+  }
+  return parseCatalog(await response.json());
 }

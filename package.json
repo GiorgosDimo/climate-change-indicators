@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/timeline-globe",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build:lib": "npm run build -w timeline-globe"
+    "build:lib": "npm run build -w timeline-globe",
+    "format": "prettier --write app packages/timeline-globe/src packages/timeline-globe/tests tests"
   },
   "dependencies": {
     "next": "^14.2.5",
@@ -29,6 +30,7 @@
     "@types/react": "^18",
     "@types/react-dom": "^18",
     "jsdom": "^31.0.1",
+    "prettier": "^3.10.2",
     "typescript": "^5",
     "vitest": "^3.2.7"
   }

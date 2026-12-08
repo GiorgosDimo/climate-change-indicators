@@ -64,9 +64,9 @@ const same = parseCatalog(jsonObject);                               // checks a
 | `TimelineGlobe` | The viewer. Props: `catalog`, `cesiumUrl?`, `className?`, `style?`. |
 | `parseCatalog(json)` | Validates a catalog object and returns a `Catalog`. |
 | `loadCatalog(url)` | Fetches a catalog JSON file and runs `parseCatalog`. |
-| `frameUrl(source, date, width, bbox?, height?)` | The image URL the viewer requests for a date. |
-| `addMonth(iso)` | The first day of the next month, as `YYYY-MM-DD`. |
-| types | `Catalog`, `Indicator`, `Variant`, `TimelineGlobeProps` |
+| `buildFrameUrl(source, date, width, boundingBox?, height?)` | The image URL the viewer requests for a date. |
+| `addOneMonth(isoDate)` | The first day of the next month, as `YYYY-MM-DD`. |
+| types | `Catalog`, `Indicator`, `LayerSource`, `TimeStep`, `TimelineGlobeProps` |
 
 ## Things to know
 

@@ -1,6 +1,35 @@
-body { margin: 0; overflow: hidden; background: #000; }
-.app-root { position: fixed; inset: 0; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #000;
+}
+.app-root {
+  position: fixed;
+  inset: 0;
+}
 
-.snack { position: absolute; z-index: 1300; top: 8px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 16px);
-  display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-radius: 4px; background: #0b2b3f; color: #b3e5fc; font: 14px/1.45 Roboto, system-ui, sans-serif; }
-.snack button { border: 0; background: none; font-size: 18px; line-height: 1; }
+.snack {
+  position: absolute;
+  z-index: 1300;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 16px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-radius: 4px;
+  background: #0b2b3f;
+  color: #b3e5fc;
+  font:
+    14px/1.45 Roboto,
+    system-ui,
+    sans-serif;
+}
+.snack button {
+  border: 0;
+  background: none;
+  font-size: 18px;
+  line-height: 1;
+}

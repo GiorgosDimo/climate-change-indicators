@@ -56,35 +56,41 @@ npm install
 npm run dev        # http://localhost:3000
 ```
 
-Other scripts: `npm run build`, `npm start`, `npm test`, `npm run typecheck`, and `npm run build:lib` (builds the package into `packages/timeline-globe/dist`).
+Other scripts: `npm run build`, `npm start`, `npm test`, `npm run typecheck`, `npm run format` (Prettier) and `npm run build:lib` (builds the package into `packages/timeline-globe/dist`).
 
 ## Project layout
 
 The repository is an npm workspace: the viewer is a package, and the Next.js app at the root is a demo of it.
 
 ```
-app/                              the demo app
-  page.tsx                          NASA GIBS catalog (or ?catalog=), new-data check
-  gibs.ts                           the ten built-in GIBS indicators
-  updates.ts                        new-data check
-packages/timeline-globe/          the reusable viewer (published as `timeline-globe`)
-  src/TimelineGlobe.tsx             page state: dataset, mode, frames, playback, menu
-  src/components/GlobeView.tsx      Cesium globe, layer swap, detail overlay, hover value, flag
-  src/components/TimeDock.tsx       legend, Read values button, time slider, play and speed
-  src/components/TrendChart.tsx     line graph of the flagged pixel, with a fitted trend line
-  src/components/RangeSlider.tsx    two-thumb period slider
-  src/lib/indicators.ts             dates, frame schedules, frame URLs
-  src/lib/catalog.ts                catalog format: checks and loads a catalog JSON file
-  src/lib/cesium.ts                 loads CesiumJS from the CDN
-  src/lib/frames.ts                 frame cache, colour-map parsing, pixel decoding
-  src/lib/geotiff.ts                reads a GeoTIFF and paints it with a legend
-  src/lib/palette.ts                palettes and client-side recolouring
-  src/lib/series.ts                 values collected per pixel and the trend-line fit
-  src/lib/format.ts                 value formatting (°C / °F, units)
-  src/style.css                     all styles, scoped to .tg
-  tests/                            unit tests of the package
-tests/                            tests of the demo app (GIBS data, new-data check, whole-page behaviour)
-examples/                         example catalog file
+app/                                 the demo app
+  page.tsx                             NASA GIBS catalog (or ?catalog=), new-data notice
+  gibs.ts                              the ten built-in GIBS indicators
+  updates.ts                           the new-data check
+packages/timeline-globe/             the reusable viewer (published as `timeline-globe`)
+  src/TimelineGlobe.tsx                what the user chose, and which frames to show
+  src/components/                      MenuPanel, TimeDock, TrendChart, RangeSlider
+  src/globe/GlobeView.tsx              the globe: frame layers, hover, flag, zoom
+  src/globe/useGlobeViewer.ts          loads Cesium and creates the viewer
+  src/globe/detailImage.ts             the sharper image when zoomed in
+  src/globe/                           small helpers: layers, flag icon and value box,
+                                       pixel reader, coordinates, detail area
+  src/hooks/                           usePlayback, useTrendSeries, useCloseOnOutsidePress
+  src/lib/types.ts                     TimeStep, LayerSource, Indicator
+  src/lib/dates.ts                     dates and the schedule of frames
+  src/lib/frameUrl.ts                  the URL of a frame (WMS or image template)
+  src/lib/frameCache.ts                downloads and caches frames
+  src/lib/legend.ts                    legends, and reading a value from a color
+  src/lib/catalog.ts                   checks and loads a catalog JSON file
+  src/lib/cesium.ts                    loads CesiumJS from the CDN
+  src/lib/geotiff.ts                   reads a GeoTIFF and paints it with a legend
+  src/lib/palette.ts                   palettes and repainting
+  src/lib/series.ts                    values collected per flag, and the trend line
+  src/lib/format.ts                    value formatting (°C / °F, units)
+  src/style.css                        all styles, scoped to .tg
+  tests/                               unit tests of the package
+tests/                               tests of the demo app (GIBS data, new-data check, whole page)
+examples/                            example catalog file
 ```
 
 ## Use as a library

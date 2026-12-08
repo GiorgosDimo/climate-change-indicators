@@ -1,58 +1,177 @@
-import { MIN_POINTS, linearFit } from '../lib/series';
+import {
+  MIN_POINTS_FOR_GRAPH,
+  fitTrendLine,
+  type SeriesPoint,
+} from "../lib/series";
 
-interface Props {
-  title: string; points: { date: string; value: number }[]; current?: string;
-  fmt: (v: number) => string; label: (date: string) => string; minimized: boolean; onToggle: () => void;
+interface TrendChartProps {
+  /** The coordinates of the flagged spot. */
+  title: string;
+  points: SeriesPoint[];
+  /** The date of the frame on screen, marked in the graph. */
+  currentDate?: string;
+  formatValueText: (value: number) => string;
+  formatDateLabel: (isoDate: string) => string;
+  isMinimized: boolean;
+  onToggleMinimized: () => void;
 }
 
-const W = 300, H = 64;
+// The size of the drawing. It is stretched to the width of the panel.
+const CHART_WIDTH = 300;
+const CHART_HEIGHT = 64;
+const CHART_VERTICAL_PADDING = 4;
 
-/** Minimal line graph of one cell's values over time. */
-export default function TrendChart({ title, points, current, fmt, label, minimized, onToggle }: Props) {
-  const toggle = <button aria-label={minimized ? 'Show graph' : 'Minimize graph'} title={minimized ? 'Show graph' : 'Minimize graph'} onClick={onToggle}>{minimized ? '▴' : '▾'}</button>;
-  if (minimized) {
+/**
+ * A small line graph of the values at the flagged spot over time, with a dashed
+ * trend line. It can be minimized to its title bar.
+ */
+export default function TrendChart({
+  title,
+  points,
+  currentDate,
+  formatValueText,
+  formatDateLabel,
+  isMinimized,
+  onToggleMinimized,
+}: TrendChartProps) {
+  const toggleButton = (
+    <button
+      aria-label={isMinimized ? "Show graph" : "Minimize graph"}
+      title={isMinimized ? "Show graph" : "Minimize graph"}
+      onClick={onToggleMinimized}
+    >
+      {isMinimized ? "▴" : "▾"}
+    </button>
+  );
+
+  // Only the title bar.
+  if (isMinimized) {
+    const frameWord = points.length === 1 ? "frame" : "frames";
     return (
       <div className="tg-chart" data-testid="trend-min">
-        <div className="tg-chart-head"><span>Flag at {title} <span className="tg-muted">· {points.length} {points.length === 1 ? 'frame' : 'frames'}</span></span>{toggle}</div>
+        <div className="tg-chart-head">
+          <span>
+            Flag at {title}{" "}
+            <span className="tg-muted">
+              · {points.length} {frameWord}
+            </span>
+          </span>
+          {toggleButton}
+        </div>
       </div>
     );
   }
-  if (points.length < MIN_POINTS) {
+
+  // Too few points for a graph: tell the user how to get more.
+  if (points.length < MIN_POINTS_FOR_GRAPH) {
     return (
       <div className="tg-chart" data-testid="trend-hint">
         <div className="tg-chart-head">
           <span>Flag at {title}</span>
-          {toggle}
+          {toggleButton}
         </div>
-        <p className="tg-cap tg-muted">{points.length} of {MIN_POINTS} frames collected. Press Play or drag the time slider to build the graph.</p>
+        <p className="tg-cap tg-muted">
+          {points.length} of {MIN_POINTS_FOR_GRAPH} frames collected. Press Play
+          or drag the time slider to build the graph.
+        </p>
       </div>
     );
   }
-  const t = points.map(p => Date.parse(p.date));
-  const [t0, t1] = [t[0], t[t.length - 1]];
-  const fit = linearFit(points), f0 = fit?.(t0) ?? points[0].value, f1 = fit?.(t1) ?? points[0].value;
-  const lo = Math.min(...points.map(p => p.value), f0, f1), hi = Math.max(...points.map(p => p.value), f0, f1);
-  const x = (ms: number) => (t1 === t0 ? 0 : ((ms - t0) / (t1 - t0)) * W);
-  const y = (v: number) => (hi === lo ? H / 2 : H - 4 - ((v - lo) / (hi - lo)) * (H - 8));
-  const cur = current ? x(Date.parse(current)) : null;
+
+  // Work out where everything goes in the drawing.
+  const times = points.map((point) => Date.parse(point.date));
+  const firstTime = times[0];
+  const lastTime = times[times.length - 1];
+
+  const trendLine = fitTrendLine(points);
+  const trendStartValue = trendLine?.(firstTime) ?? points[0].value;
+  const trendEndValue = trendLine?.(lastTime) ?? points[0].value;
+
+  // The vertical range includes the trend line, so it is never cut off.
+  const values = points.map((point) => point.value);
+  const lowestValue = Math.min(...values, trendStartValue, trendEndValue);
+  const highestValue = Math.max(...values, trendStartValue, trendEndValue);
+
+  const toX = (time: number) =>
+    lastTime === firstTime
+      ? 0
+      : ((time - firstTime) / (lastTime - firstTime)) * CHART_WIDTH;
+
+  const toY = (value: number) => {
+    if (highestValue === lowestValue) {
+      return CHART_HEIGHT / 2;
+    }
+    const fractionFromBottom =
+      (value - lowestValue) / (highestValue - lowestValue);
+    const drawingHeight = CHART_HEIGHT - 2 * CHART_VERTICAL_PADDING;
+    return (
+      CHART_HEIGHT - CHART_VERTICAL_PADDING - fractionFromBottom * drawingHeight
+    );
+  };
+
+  const currentX = currentDate ? toX(Date.parse(currentDate)) : null;
+  const isCurrentDateInView =
+    currentX !== null && currentX >= 0 && currentX <= CHART_WIDTH;
+
+  const dataLinePoints = points
+    .map((point, index) => `${toX(times[index])},${toY(point.value)}`)
+    .join(" ");
+
   return (
     <div className="tg-chart" data-testid="trend">
       <div className="tg-chart-head">
-        <span>{title} <span className="tg-muted">· dashed = trend</span></span>
-        {toggle}
+        <span>
+          {title} <span className="tg-muted">· dashed = trend</span>
+        </span>
+        {toggleButton}
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
-        {cur !== null && cur >= 0 && cur <= W && (
-          <line x1={cur} x2={cur} y1={0} y2={H} stroke="#fff" strokeOpacity={0.5} vectorEffect="non-scaling-stroke" />
+
+      <svg
+        viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+        preserveAspectRatio="none"
+        aria-hidden
+      >
+        {/* The frame on screen. */}
+        {isCurrentDateInView && (
+          <line
+            x1={currentX}
+            x2={currentX}
+            y1={0}
+            y2={CHART_HEIGHT}
+            stroke="#fff"
+            strokeOpacity={0.5}
+            vectorEffect="non-scaling-stroke"
+          />
         )}
-        {fit && <line x1={0} y1={y(f0)} x2={W} y2={y(f1)} stroke="#ffb74d" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
-        <polyline fill="none" stroke="#90caf9" strokeWidth={2} vectorEffect="non-scaling-stroke"
-          points={points.map((p, i) => `${x(t[i])},${y(p.value)}`).join(' ')} />
+        {/* The trend line. */}
+        {trendLine && (
+          <line
+            x1={0}
+            y1={toY(trendStartValue)}
+            x2={CHART_WIDTH}
+            y2={toY(trendEndValue)}
+            stroke="#ffb74d"
+            strokeWidth={2}
+            strokeDasharray="6 4"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
+        {/* The values. */}
+        <polyline
+          fill="none"
+          stroke="#90caf9"
+          strokeWidth={2}
+          vectorEffect="non-scaling-stroke"
+          points={dataLinePoints}
+        />
       </svg>
+
       <div className="tg-chart-foot tg-muted">
-        <span>{label(points[0].date)}</span>
-        <span data-testid="trend-range">{fmt(lo)} – {fmt(hi)}</span>
-        <span>{label(points[points.length - 1].date)}</span>
+        <span>{formatDateLabel(points[0].date)}</span>
+        <span data-testid="trend-range">
+          {formatValueText(lowestValue)} – {formatValueText(highestValue)}
+        </span>
+        <span>{formatDateLabel(points[points.length - 1].date)}</span>
       </div>
     </div>
   );

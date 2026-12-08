@@ -1,34 +1,56 @@
-// CesiumJS is loaded from a CDN on first use, so the package needs no Cesium dependency and no bundler setup
-// for Cesium's workers and assets. Pass `cesiumUrl` to the component to self-host it instead.
-export const CESIUM_URL = 'https://cesium.com/downloads/cesiumjs/releases/1.122/Build/Cesium';
+// CesiumJS is loaded from a CDN the first time it is needed. That way the
+// package has no Cesium dependency, and no bundler setup is needed for Cesium's
+// workers and assets. Pass `cesiumUrl` to the component to self-host Cesium.
+//
+// The Cesium packages below are only used for their types (they are
+// devDependencies): the real library is the global `Cesium` object the script
+// creates.
+import type * as CesiumEngine from "@cesium/engine";
+import type * as CesiumWidgets from "@cesium/widgets";
+
+/** Everything the global `Cesium` object offers: the engine plus the Viewer widget. */
+export type CesiumApi = typeof CesiumEngine & typeof CesiumWidgets;
 
 declare global {
   interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    Cesium: any;
+    Cesium?: CesiumApi;
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const loading = new Map<string, Promise<any>>();
+export const CESIUM_URL =
+  "https://cesium.com/downloads/cesiumjs/releases/1.122/Build/Cesium";
 
-/** Resolves with the global `Cesium` once its script (and widget CSS) have loaded. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function loadCesium(base: string = CESIUM_URL): Promise<any> {
-  if (window.Cesium) return Promise.resolve(window.Cesium);
-  let p = loading.get(base);
-  if (!p) {
-    p = new Promise((resolve, reject) => {
-      const css = document.createElement('link');
-      css.rel = 'stylesheet';
-      css.href = `${base}/Widgets/widgets.css`;
-      const js = document.createElement('script');
-      js.src = `${base}/Cesium.js`;
-      js.onload = () => resolve(window.Cesium);
-      js.onerror = () => { loading.delete(base); js.remove(); reject(new Error(`Could not load Cesium from ${base}`)); };
-      document.head.append(css, js);
-    });
-    loading.set(base, p);
+/** Pending and finished downloads, by address, so Cesium is only added once. */
+const loadsByAddress = new Map<string, Promise<CesiumApi>>();
+
+/** Resolves with the global `Cesium` once its script and widget CSS have loaded. */
+export function loadCesium(baseUrl: string = CESIUM_URL): Promise<CesiumApi> {
+  if (window.Cesium) {
+    return Promise.resolve(window.Cesium);
   }
-  return p;
+
+  const pendingLoad = loadsByAddress.get(baseUrl);
+  if (pendingLoad) {
+    return pendingLoad;
+  }
+
+  const load = new Promise<CesiumApi>((resolve, reject) => {
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = `${baseUrl}/Widgets/widgets.css`;
+
+    const script = document.createElement("script");
+    script.src = `${baseUrl}/Cesium.js`;
+    script.onload = () => resolve(window.Cesium!);
+    script.onerror = () => {
+      loadsByAddress.delete(baseUrl); // allow a retry
+      script.remove();
+      reject(new Error(`Could not load Cesium from ${baseUrl}`));
+    };
+
+    document.head.append(stylesheet, script);
+  });
+
+  loadsByAddress.set(baseUrl, load);
+  return load;
 }

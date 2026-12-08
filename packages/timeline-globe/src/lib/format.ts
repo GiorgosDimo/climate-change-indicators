@@ -1,14 +1,39 @@
-export const fmtNum = (v: number) =>
-  Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(1) : v.toPrecision(2);
+import type { LayerSource } from "./types";
 
-interface Units { unit?: string; scale?: number }
+const KELVIN_OFFSET = 273.15;
 
-/** Text for the value picker. Temperatures are always °C with °F in brackets. */
-export function formatValue(v: Units, value: number, legendUnits: string): string {
-  if (legendUnits === 'K' || legendUnits === '°C') {
-    const c = legendUnits === 'K' ? value - 273.15 : value;
-    return `${c.toFixed(1)} °C (${((c * 9) / 5 + 32).toFixed(1)} °F)`;
+/** A number with a sensible number of digits: 270, 27.1, 0.0035. */
+export function formatNumber(value: number): string {
+  const size = Math.abs(value);
+  if (size >= 100) {
+    return value.toFixed(0);
   }
-  if (v.scale) return `${fmtNum(value * v.scale)} ${v.unit ?? ''}`.trim();
-  return `${fmtNum(value)} ${legendUnits || v.unit || ''}`.trim();
+  if (size >= 1) {
+    return value.toFixed(1);
+  }
+  return value.toPrecision(2);
+}
+
+/**
+ * The text shown for a value. Temperatures are always degrees Celsius with
+ * Fahrenheit in brackets, whatever unit the legend uses.
+ */
+export function formatValue(
+  source: Pick<LayerSource, "unit" | "scale">,
+  value: number,
+  legendUnits: string
+): string {
+  if (legendUnits === "K" || legendUnits === "°C") {
+    const celsius = legendUnits === "K" ? value - KELVIN_OFFSET : value;
+    const fahrenheit = (celsius * 9) / 5 + 32;
+    return `${celsius.toFixed(1)} °C (${fahrenheit.toFixed(1)} °F)`;
+  }
+
+  // A scale converts the legend's values (e.g. mm/hr to mm/day) and brings its own unit.
+  if (source.scale) {
+    return `${formatNumber(value * source.scale)} ${source.unit ?? ""}`.trim();
+  }
+
+  const unit = legendUnits || source.unit || "";
+  return `${formatNumber(value)} ${unit}`.trim();
 }
